@@ -1,9 +1,10 @@
+#define F3DEX_GBI_2
 #include "DisplayListExporter.h"
 #include "Main.h"
 #include "../ZAPD/ZFile.h"
 #include <Utils/MemoryStream.h>
 #include <Utils/BitConverter.h>
-#include <utils/StrHash64.h>
+#include <ship/utils/StrHash64.h>
 #include "spdlog/spdlog.h"
 #include <libultraship/libultra/gbi.h>
 #include <Globals.h>
@@ -46,13 +47,16 @@
 {    (_SHIFTL(G_TEXRECT, 24, 8) | _SHIFTL(xh, 12, 12) | _SHIFTL(yh, 0, 12)),\
     (_SHIFTL(tile, 24, 3) | _SHIFTL(xl, 12, 12) | _SHIFTL(yl, 0, 12)) }
 
+#define UCODE_F3DEX2 (int8_t) 4
+
 void OTRExporter_DisplayList::Save(ZResource* res, const fs::path& outPath, BinaryWriter* writer)
 {
 	ZDisplayList* dList = (ZDisplayList*)res;
 
 	//printf("Exporting DList %s\n", dList->GetName().c_str());
 
-	WriteHeader(res, outPath, writer, static_cast<uint32_t>(LUS::ResourceType::DisplayList));
+	WriteHeader(res, outPath, writer, static_cast<uint32_t>(Fast::ResourceType::DisplayList));
+	writer->Write(UCODE_F3DEX2);
 
 	while (writer->GetBaseAddress() % 8 != 0)
 		writer->Write((uint8_t)0xFF);
@@ -259,9 +263,28 @@ void OTRExporter_DisplayList::Save(ZResource* res, const fs::path& outPath, Bina
 				}
 				else
 				{
-					word0 = 0;
-					word1 = 0;
-					spdlog::error(StringHelper::Sprintf("dListDecl == nullptr! Addr = {:08X}", GETSEGOFFSET(data)));
+					uint32_t seg = data & 0xFFFFFFFF;
+					std::string resourceName = "";
+					bool foundDecl = Globals::Instance->GetSegmentedPtrName(seg, dList->parent, "", resourceName, res->parent->workerID);
+					if (foundDecl) {
+						// Remove any leading '&' on the resource name when building our OTR path string
+						if (resourceName[0] == '&') {
+							resourceName = resourceName.substr(1, resourceName.length() - 1);
+						}
+
+						ZFile *assocFile = Globals::Instance->GetSegment(GETSEGNUM(seg), res->parent->workerID);
+						std::string assocFileName = assocFile->GetName();
+						std::string fName = GetPathToRes(assocFile->resources[0], resourceName.c_str());
+
+						uint64_t hash = CRC64(fName.c_str());
+
+						word0 = hash >> 32;
+						word1 = hash & 0xFFFFFFFF;
+					} else {
+						word0 = 0;
+						word1 = 0;
+						spdlog::error(StringHelper::Sprintf("dListDecl == nullptr! Addr = {:08X}", GETSEGOFFSET(data)));
+					}
 				}
 			}
 		}
@@ -729,6 +752,9 @@ void OTRExporter_DisplayList::Save(ZResource* res, const fs::path& outPath, Bina
 			break;
 		case G_SETTIMG:
 		{
+			if (res->GetName() == "gGiSeedDL") {
+				int bp = 5;
+				}
 			uint32_t seg = data & 0xFFFFFFFF;
 			int32_t texAddress = Seg2Filespace(data, dList->parent->baseAddress);
 
@@ -994,7 +1020,7 @@ std::string OTRExporter_DisplayList::GetParentFolderName(ZResource* res)
 
 	return oName;
 }
-
+#ifdef GAME_MM
 std::string OTRExporter_DisplayList::GetPrefix(ZResource* res)
 {
 	std::string oName = res->parent->GetOutName();
@@ -1024,3 +1050,34 @@ std::string OTRExporter_DisplayList::GetPrefix(ZResource* res)
 
 	return prefix;
 }
+#elif GAME_OOT
+std::string OTRExporter_DisplayList::GetPrefix(ZResource* res)
+{
+	std::string oName = res->parent->GetOutName();
+	std::string prefix = "";
+	std::string xmlPath = StringHelper::Replace(res->parent->GetXmlFilePath().string(), "\\", "/");
+	// BENTODO bring in the existing OTRExporter changes from SoHs
+	if (StringHelper::Contains(oName, "_scene") || StringHelper::Contains(oName, "_room") || (StringHelper::Contains(res->parent->GetXmlFilePath().string(), "/scenes/") || StringHelper::Contains(res->parent->GetXmlFilePath().string(), "\\scenes\\"))) {
+		prefix = "scenes";
+        if (Globals::Instance->rom->IsMQ()) {
+            prefix += "/mq";
+        } else {
+            prefix += "/nonmq";
+        }
+    }
+	else if (StringHelper::Contains(xmlPath, "objects/"))
+		prefix = "objects";
+	else if (StringHelper::Contains(xmlPath, "textures/"))
+		prefix = "textures";
+	else if (StringHelper::Contains(xmlPath, "overlays/"))
+		prefix = "overlays";
+	else if (StringHelper::Contains(xmlPath, "misc/"))
+		prefix = "misc";
+	else if (StringHelper::Contains(xmlPath, "text/"))
+		prefix = "text";
+	else if (StringHelper::Contains(xmlPath, "code/"))
+		prefix = "code";
+
+	return prefix;
+}
+#endif

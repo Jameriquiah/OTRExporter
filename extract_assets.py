@@ -8,12 +8,19 @@ import struct
 import subprocess
 import argparse
 
-def BuildOTR(xmlPath, rom, zapd_exe=None, genHeaders=None, customAssetsPath=None, customOtrFile=None, portVer=None):
+def BuildOTR(xmlRoot, xmlVersion, rom, isMM, zapd_exe=None, genHeaders=None, customAssetsPath=None, customOtrFile=None, portVer=None):
     if not zapd_exe:
         zapd_exe = "x64\\Release\\ZAPD.exe" if sys.platform == "win32" else "../ZAPDTR/ZAPD.out"
+    xmlPath = os.path.join(xmlRoot, xmlVersion)
+    exec_cmd = [zapd_exe, "ed", "-i", xmlPath, "-b", rom, "-fl", "assets/extractor/filelists",
+                "-o", "placeholder", "-osf", "placeholder", "-rconf"]
+    configFileStr = "assets/extractor/Config_" + xmlVersion + ".xml"
+    exec_cmd.extend([configFileStr])
 
-    exec_cmd = [zapd_exe, "ed", "-i", xmlPath, "-b", rom, "-fl", "CFG/filelists",
-                "-o", "placeholder", "-osf", "placeholder", "-rconf", "CFG/Config.xml"]
+    otrFileName = "oot.o2r"
+    if isMM:
+        otrFileName = "mm.o2r"
+
 
     # generate headers, but not otrs by excluding the otr exporter
     if genHeaders:
@@ -21,12 +28,13 @@ def BuildOTR(xmlPath, rom, zapd_exe=None, genHeaders=None, customAssetsPath=None
     else:
         # generate otrs, but not headers
         exec_cmd.extend(["-gsf", "0", "-se", "OTR", "--customAssetsPath", customAssetsPath,
-                "--customOtrFile", customOtrFile, "--otrfile", "mm.zip"])
+                    "--customOtrFile", customOtrFile, "--otrfile", otrFileName])
 
     if portVer:
         exec_cmd.extend(["--portVer", portVer])
 
     print(exec_cmd)
+    print(os.getcwd())
     exitValue = subprocess.call(exec_cmd)
     if exitValue != 0:
         print("\n")
@@ -78,7 +86,7 @@ def main():
 
     roms = [ Z64Rom(args.rom) ] if args.rom else rom_chooser.chooseROM(args.verbose, args.non_interactive)
     for rom in roms:
-        BuildOTR(os.path.join(args.xml_root, rom.version.xml_ver), rom.file_path, zapd_exe=args.zapd_exe, genHeaders=args.gen_headers,
+        BuildOTR(args.xml_root, rom.version.xml_ver, rom.file_path, rom.version.is_mm, zapd_exe=args.zapd_exe, genHeaders=args.gen_headers,
                  customAssetsPath=args.custom_assets_path, customOtrFile=args.custom_otr_file, portVer=args.port_ver)
 
 if __name__ == "__main__":
